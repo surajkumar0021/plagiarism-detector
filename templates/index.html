@@ -1,0 +1,403 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Plagiarism Detector</title>
+    <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+    <script src="https://kit.fontawesome.com/a2b5e6f63a.js" crossorigin="anonymous"></script>
+</head>
+<body>
+    <div class="overlay"></div>
+
+    <div class="container">
+        <h1>📘 Plagiarism <span>Detector</span></h1>
+        <p class="tagline">Ensure your work stays 100% original 🔍</p>
+
+        <!-- Quota Display - IMPROVED -->
+        <div class="quota-display">
+            <div class="quota-card">
+                <h3>📊 Daily API Quota</h3>
+                <div class="quota-stats">
+                    <span class="quota-remaining">{{ quota.remaining if quota and quota.remaining >= 0 else 0 }}/{{ quota.total if quota else 100 }}</span>
+                    <span class="quota-label">queries remaining</span>
+                </div>
+                <div class="quota-bar">
+                    <div class="quota-progress" 
+                         style="width: {{ quota.percentage if quota and quota.percentage <= 100 else 100 }}%;
+                                background: {% if quota and quota.remaining <= 0 %}#ff6b6b
+                                          {% elif quota and quota.remaining < 10 %}#ffc107
+                                          {% else %}#5edfff{% endif %};">
+                    </div>
+                </div>
+                <div class="quota-info">
+                    {% if quota and quota.remaining <= 0 %}
+                        <p class="quota-warning">🚫 Daily quota exceeded. Try again tomorrow or use local checking.</p>
+                    {% elif quota and quota.remaining < 10 %}
+                        <p class="quota-warning">⚠️ Low quota! Only {{ quota.remaining }} queries left.</p>
+                    {% elif quota and quota.percentage > 80 %}
+                        <p class="quota-warning">⚠️ High usage: {{ quota.percentage|round(1) }}% used</p>
+                    {% else %}
+                        <p>Quota resets daily at midnight Pacific Time</p>
+                    {% endif %}
+                </div>
+            </div>
+        </div>
+
+        <!-- Flash Messages -->
+        {% with messages = get_flashed_messages(with_categories=true) %}
+            {% if messages %}
+                <div class="flash-messages">
+                    {% for category, message in messages %}
+                        <div class="alert alert-{{ category if category != 'message' else 'info' }}">
+                            {{ message|safe }}
+                        </div>
+                    {% endfor %}
+                </div>
+            {% endif %}
+        {% endwith %}
+
+        <!-- Upload Form -->
+        <form id="uploadForm" action="{{ url_for('upload_file') }}" method="POST" enctype="multipart/form-data" class="upload-form">
+            <div id="dropArea" class="upload-box">
+                <input id="file-upload" type="file" name="file" accept=".txt,.pdf,.docx" required>
+                <i class="fa-solid fa-cloud-arrow-up fa-3x"></i>
+                <p>Drag & Drop your file here or <span class="browse-text">click to browse</span></p>
+                <p id="file-name" class="file-name"></p>
+                
+                <!-- File Preview Section -->
+                <div id="file-preview" class="file-preview hidden">
+                    <div id="preview-content" class="preview-content"></div>
+                    <button type="button" id="close-preview" class="close-preview">✕</button>
+                </div>
+            </div>
+
+            <!-- Check Options -->
+            <div class="check-options">
+                <label class="option-checkbox">
+                    <input type="checkbox" id="localOnlyCheck" name="local_only" value="true">
+                    <span class="checkmark"></span>
+                    Check against local files only (no API usage)
+                </label>
+            </div>
+
+            <button type="submit" class="btn" id="submit-btn">Check Plagiarism</button>
+        </form>
+
+        <!-- Loading Spinner -->
+        <div id="loading" class="loading hidden">
+            <div class="spinner"></div>
+            <p>Checking for plagiarism... Please wait ⏳</p>
+            <p class="processing-info">This may take a few minutes for large documents</p>
+        </div>
+
+        {% if message %}
+        <div class="message">{{ message|safe }}</div>
+        {% endif %}
+
+        {% if table %}
+        <div class="result">
+            {{ table|safe }}
+            <br>
+            {% if download_link %}
+            <a href="{{ download_link }}" class="btn download">⬇️ Download PDF Report</a>
+            {% endif %}
+        </div>
+        {% endif %}
+    </div>
+
+    <footer>
+        <p>Project Created by <strong>Suraj Kumar</strong> | Enrollment No: <strong>A354145024043</strong></p>
+        <p>Amity University Jharkhand, Ranchi</p>
+    </footer>
+
+    <!-- JS for drag & drop + file preview + loading -->
+    <script>
+        const fileUpload = document.getElementById("file-upload");
+        const dropArea = document.getElementById("dropArea");
+        const fileNameDisplay = document.getElementById("file-name");
+        const filePreview = document.getElementById("file-preview");
+        const previewContent = document.getElementById("preview-content");
+        const closePreview = document.getElementById("close-preview");
+        const form = document.getElementById("uploadForm");
+        const loading = document.getElementById("loading");
+        const submitBtn = document.getElementById("submit-btn");
+        const localOnlyCheck = document.getElementById("localOnlyCheck");
+
+        // Enhanced Drag & Drop functionality
+        ['dragenter', 'dragover', 'dragleave', 'drop'].forEach(eventName => {
+            dropArea.addEventListener(eventName, preventDefaults, false);
+        });
+
+        function preventDefaults(e) {
+            e.preventDefault();
+            e.stopPropagation();
+        }
+
+        ['dragenter', 'dragover'].forEach(eventName => {
+            dropArea.addEventListener(eventName, highlight, false);
+        });
+
+        ['dragleave', 'drop'].forEach(eventName => {
+            dropArea.addEventListener(eventName, unhighlight, false);
+        });
+
+        function highlight() {
+            dropArea.classList.add('active');
+        }
+
+        function unhighlight() {
+            dropArea.classList.remove('active');
+        }
+
+        // Handle dropped files
+        dropArea.addEventListener('drop', handleDrop, false);
+
+        function handleDrop(e) {
+            const dt = e.dataTransfer;
+            const files = dt.files;
+            
+            if (files.length > 0) {
+                fileUpload.files = files;
+                handleFiles(files);
+            }
+            unhighlight();
+        }
+
+        // Handle file selection via click
+        dropArea.addEventListener('click', () => {
+            fileUpload.click();
+        });
+
+        fileUpload.addEventListener('change', (e) => {
+            handleFiles(e.target.files);
+        });
+
+        // File handling function
+        function handleFiles(files) {
+            if (files.length > 0) {
+                const file = files[0];
+                
+                // Validate file type
+                const fileExt = file.name.split('.').pop().toLowerCase();
+                if (!['txt', 'pdf', 'docx'].includes(fileExt)) {
+                    alert('Please select a .txt, .pdf, or .docx file!');
+                    resetFileInput();
+                    return;
+                }
+                
+                // Validate file size (max 16MB)
+                if (file.size > 16 * 1024 * 1024) {
+                    alert('File is too large! Maximum size is 16MB.');
+                    resetFileInput();
+                    return;
+                }
+                
+                fileNameDisplay.textContent = `📄 ${file.name} (${formatFileSize(file.size)})`;
+                fileNameDisplay.classList.add('has-file');
+                
+                // Preview file content
+                previewFile(file);
+            }
+        }
+
+        // Format file size
+        function formatFileSize(bytes) {
+            if (bytes === 0) return '0 Bytes';
+            const k = 1024;
+            const sizes = ['Bytes', 'KB', 'MB', 'GB'];
+            const i = Math.floor(Math.log(bytes) / Math.log(k));
+            return parseFloat((bytes / Math.pow(k, i)).toFixed(2)) + ' ' + sizes[i];
+        }
+
+        // Preview file content
+        function previewFile(file) {
+            const fileExt = file.name.split('.').pop().toLowerCase();
+            
+            if (fileExt === 'txt') {
+                const reader = new FileReader();
+                reader.onload = function(e) {
+                    const content = e.target.result;
+                    previewContent.innerHTML = `
+                        <h4>📝 File Preview:</h4>
+                        <div class="text-preview">${escapeHtml(content.substring(0, 1000))}${content.length > 1000 ? '...' : ''}</div>
+                        <p class="preview-info">Characters: ${content.length} | Preview: ${Math.min(1000, content.length)} characters</p>
+                    `;
+                    filePreview.classList.remove('hidden');
+                };
+                reader.onerror = function() {
+                    previewContent.innerHTML = `
+                        <h4>📝 File Selected</h4>
+                        <p>Unable to preview file content.</p>
+                        <p class="preview-info">File will be processed for plagiarism detection.</p>
+                    `;
+                    filePreview.classList.remove('hidden');
+                };
+                reader.readAsText(file);
+            } else if (fileExt === 'pdf') {
+                previewContent.innerHTML = `
+                    <h4>📄 PDF File Selected</h4>
+                    <p>PDF files cannot be previewed in browser for security reasons.</p>
+                    <p class="preview-info">File will be processed for plagiarism detection.</p>
+                `;
+                filePreview.classList.remove('hidden');
+            } else if (fileExt === 'docx') {
+                previewContent.innerHTML = `
+                    <h4>📋 DOCX File Selected</h4>
+                    <p>DOCX files cannot be previewed in browser.</p>
+                    <p class="preview-info">File will be processed for plagiarism detection.</p>
+                `;
+                filePreview.classList.remove('hidden');
+            }
+        }
+
+        // Close preview
+        closePreview.addEventListener('click', () => {
+            filePreview.classList.add('hidden');
+            resetFileInput();
+        });
+
+        // Reset file input
+        function resetFileInput() {
+            fileUpload.value = '';
+            fileNameDisplay.textContent = '';
+            fileNameDisplay.classList.remove('has-file');
+            filePreview.classList.add('hidden');
+            localOnlyCheck.checked = false;
+            submitBtn.textContent = 'Check Plagiarism';
+            submitBtn.style.background = 'linear-gradient(135deg, #5edfff, #3ec7e0)';
+        }
+
+        // Escape HTML for safe display
+        function escapeHtml(unsafe) {
+            return unsafe
+                .replace(/&/g, "&amp;")
+                .replace(/</g, "&lt;")
+                .replace(/>/g, "&gt;")
+                .replace(/"/g, "&quot;")
+                .replace(/'/g, "&#039;")
+                .replace(/\n/g, "<br>");
+        }
+
+        // Form submission
+        form.addEventListener('submit', (e) => {
+            if (fileUpload.files.length === 0) {
+                e.preventDefault();
+                alert('Please select a file first!');
+                return;
+            }
+
+            const file = fileUpload.files[0];
+            const fileExt = file.name.split('.').pop().toLowerCase();
+            
+            if (!['txt', 'pdf', 'docx'].includes(fileExt)) {
+                e.preventDefault();
+                alert('Please select a .txt, .pdf, or .docx file!');
+                return;
+            }
+
+            if (file.size > 16 * 1024 * 1024) {
+                e.preventDefault();
+                alert('File is too large! Maximum size is 16MB.');
+                return;
+            }
+
+            // Show loading and disable button
+            loading.classList.remove('hidden');
+            submitBtn.disabled = true;
+            submitBtn.innerHTML = '<div class="button-spinner"></div> Processing...';
+            
+            // Prevent multiple submissions
+            submitBtn.style.pointerEvents = 'none';
+            
+            // Add small delay to show loading state
+            setTimeout(() => {
+                form.submit();
+            }, 100);
+        });
+
+        // Prevent drag and drop default behavior on entire document
+        document.addEventListener('dragover', (e) => {
+            if (!dropArea.contains(e.target)) {
+                e.preventDefault();
+            }
+        });
+
+        document.addEventListener('drop', (e) => {
+            if (!dropArea.contains(e.target)) {
+                e.preventDefault();
+            }
+        });
+
+        // Add some visual feedback for the browse text
+        const browseText = document.querySelector('.browse-text');
+        if (browseText) {
+            browseText.addEventListener('mouseenter', () => {
+                browseText.style.color = '#3ec7e0';
+            });
+
+            browseText.addEventListener('mouseleave', () => {
+                browseText.style.color = '#5edfff';
+            });
+        }
+
+        // Update button text based on local-only selection
+        if (localOnlyCheck) {
+            localOnlyCheck.addEventListener('change', function() {
+                if (this.checked) {
+                    submitBtn.textContent = 'Check Local Files Only';
+                    submitBtn.style.background = 'linear-gradient(135deg, #4CAF50, #45a049)';
+                } else {
+                    submitBtn.textContent = 'Check Plagiarism';
+                    submitBtn.style.background = 'linear-gradient(135deg, #5edfff, #3ec7e0)';
+                }
+            });
+        }
+
+        // Auto-hide flash messages after 5 seconds
+        setTimeout(() => {
+            const flashMessages = document.querySelectorAll('.alert');
+            flashMessages.forEach(message => {
+                message.style.opacity = '0';
+                message.style.transition = 'opacity 0.5s ease';
+                setTimeout(() => {
+                    if (message.parentElement) {
+                        message.parentElement.remove();
+                    }
+                }, 500);
+            });
+        }, 5000);
+
+        // Improve accessibility
+        document.addEventListener('keydown', (e) => {
+            if (e.key === 'Escape') {
+                if (!filePreview.classList.contains('hidden')) {
+                    filePreview.classList.add('hidden');
+                    resetFileInput();
+                }
+            }
+        });
+
+        // Focus management for accessibility
+        closePreview.addEventListener('keydown', (e) => {
+            if (e.key === 'Enter' || e.key === ' ') {
+                e.preventDefault();
+                filePreview.classList.add('hidden');
+                resetFileInput();
+            }
+        });
+
+        // Add quota status check on page load
+        document.addEventListener('DOMContentLoaded', function() {
+            const quotaRemaining = document.querySelector('.quota-remaining');
+            if (quotaRemaining) {
+                const text = quotaRemaining.textContent;
+                const [used, total] = text.split('/').map(num => parseInt(num));
+                if (used === 0) {
+                    quotaRemaining.style.color = '#ff6b6b';
+                }
+            }
+        });
+    </script>
+</body>
+</html>
